@@ -2,6 +2,9 @@
 
 **English** · [简体中文](README.zh.md)
 
+> **radiofoundry-repeater:** this repository builds a DM-32UV firmware that comes up as a DMR repeater at every
+> boot. See [REPEATER.md](REPEATER.md). Based on RadioFoundry, MIT licensed.
+
 **Free, MIT-licensed multi-mode firmware for affordable digital radios: DMR, P25, NXDN and FM.** One shared core runs the digital voice stacks, the UI, the codeplug and
 the host tools; each radio adds a thin board layer. It brings the features low-cost stock firmware leaves
 out, with a UI designed from first principles. Anyone can use it for anything, commercial products included.

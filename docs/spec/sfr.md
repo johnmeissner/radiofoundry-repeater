@@ -234,3 +234,38 @@ receiving radio's Golay decoders corrected (`sfr.rx_fec`, by frame place `sfr.rx
 | DB25-D PRO | Repeater | Inbound bit errors sit in the first and third frame of each burst: the receive chain settling after the per-burst retune of its superhet. The repeat carries them on | Every call: 170-194 bits per 72 frames (98-120 / 22-30 / 48-54 by frame place), no frame lost (8 calls, 2026-10-25, another test frequency); the same call received without transmitting: 29-37 bits | With the stock burst timing 10-13 frames were lost per call; the shorter RF TX lead and the TX off at the last symbol fixed that. Moving the switch points further and keeping the LO running changed nothing; the modem's phase averaging off made it worse (51 of 72 frames) (`hardware-db25d.md` 4.5) | None needed to play: the errors are corrected |
 | DB25-D PRO | MMDVM SFR | The hotspot's SFR mode repeats the bench call on air only some of the time: two runs failed the SDR's check for the repeat's LC on the other slot, one sent only 7 of 18 voice frames up to the host | `test_sfr_repeats_bench_call` passed 1 of 4 runs (2026-10-25); `test_hotspot_sfr_mode` passes | Not chased yet | Use the standalone repeater role |
 | MD-380 | Any | Not available: the HR_C5000 lacks what the SFR uses (section 3) | - | Gotchas 14.6 | None |
+
+## 7. Boot repeater
+
+`CONFIG_BOOT_REPEATER` (off by default; `make VARIANT=repeater` turns it on, `config/variants/repeater.mk`) makes the
+radio a standalone SFR repeater (section 4, role Rpt) at every start, with no codeplug or menu work:
+
+| Step | What happens |
+|---|---|
+| Start | `radio_sm_init` sets the VFO to DMR on one frequency (TX = RX) with the repeater role, then enters the VFO whatever the saved settings say (`boot_repeater`) |
+| Frequency | `CONFIG_BOOT_REPEATER_HZ` when it is non-zero and in a transmit band; else the VFO's saved frequency; else the VFO's default |
+| Color code | `CONFIG_BOOT_REPEATER_CC` (0-15); 16 keeps the VFO's saved one. Only calls on it are repeated |
+| Talk groups | All: the runner passes every ID (`own_id` 0), group and private calls alike |
+| Slot | `CONFIG_BOOT_REPEATER_SLOT` 0 (default): any slot, below. 1 or 2: a fixed inbound slot, as section 4 |
+| Framing | `CONFIG_BOOT_REPEATER_FRAMING`: 0 auto (TS), 1 MS (default: plain direct mode radios hear the repeat), 2 TS, 3 BS |
+| Hang | `CONFIG_BOOT_REPEATER_HANG`: 0 1 s (default), 1 2 s, 2 4 s, 3 none |
+
+The settings are applied at every start. The VFO's frequency and color code can be changed on the radio while it
+runs, and they are saved; with `_HZ` or `_CC` set in the build, the next start puts the build's values back. Leaving
+the VFO or setting the role off on the radio lasts until the next start. PTT stays refused while the role runs
+(section 4); TX inhibit, a critical battery, a frequency outside the transmit bands, a scan or hotspot mode make it
+an ordinary channel as in section 4.
+
+**Any slot** (`sfrConfig_t.anySlot`, set by `radio_sfr_channel` for every repeater role of such a build). While the
+runner has nothing in hand (not keyed, so not in the hang; no call heard or held; nothing queued; no host stream), the
+first burst on the inbound color code that is not our echo and not a lone voice A sets the inbound slot: the slot its
+TS1 / TS2 direct mode sync names, else the modem's slot label. The repeat goes out on the other slot. The slot holds
+for the call and its hang; the next call after the hang may come on either slot. Stat `slot_picks` counts the calls
+that moved it. A burst with no slot (no direct mode sync and no label from the modem) picks nothing and is taken on
+the slot already set.
+
+A single frequency repeater carries one call at a time: the other slot is its own output. A two-frequency repeater
+with both slots in use at once needs two radios (`split-duplex.md`).
+
+Tests: `tests/host/sfrAnySlotTest.c` (the runner), `radioCoreTestBootRepeater` (the start, both slots, two talk
+groups, a restart after leaving the VFO).

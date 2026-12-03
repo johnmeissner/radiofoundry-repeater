@@ -1,0 +1,169 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 johnmeissner (radiofoundry-repeater)
+#
+# The DM-32UV repeater firmware (make BOARD=dm32 VARIANT=repeater, docs/spec/sfr.md 7): host tests, the build in the
+# public csky-elf image platform/hrc7000/platform.toml pins, and a GitHub release with the image, its manifest, its
+# SHA256SUMS and the license. A release on every push to main, on a v* tag, and on a manual run.
+#
+# The repeater's frequency, color code, slot, framing and hang are baked in from the manual run's inputs, else the
+# repository variables REPEATER_FREQ_HZ, REPEATER_CC, REPEATER_SLOT, REPEATER_FRAMING, REPEATER_HANG, else the
+# defaults (config/features.mk): the VFO's own frequency and color code, any slot, MS framing, 1 s hang.
+name: Repeater release
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+    paths-ignore:
+      - "**.md"
+      - "site/**"
+  workflow_dispatch:
+    inputs:
+      freq_hz:
+        description: "Frequency in Hz (0 = the VFO's own, set on the radio)"
+        default: ""
+      color_code:
+        description: "Color code 0-15 (16 = the VFO's own)"
+        default: ""
+      slot:
+        description: "Inbound slot: 0 any, 1 TS1, 2 TS2"
+        default: ""
+      framing:
+        description: "Outbound sync: 0 auto (TS), 1 MS, 2 TS, 3 BS"
+        default: ""
+      hang:
+        description: "Hang: 0 1 s, 1 2 s, 2 4 s, 3 none"
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: repeater-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: false
+      - name: Host tests (SFR, the any-slot repeater, the boot repeater)
+        run: |
+          set -eu
+          make -C tests/host sfrTest sfrAnySlotTest hotspotSfrTest radioCoreTestBootRepeater -j"$(nproc)"
+          cd tests/host
+          ./sfrTest
+          ./sfrAnySlotTest
+          ./hotspotSfrTest
+          ./radioCoreTestBootRepeater
+
+  build:
+    needs: test
+    runs-on: ubuntu-24.04
+    outputs:
+      tag: ${{ steps.v.outputs.tag }}
+      title: ${{ steps.v.outputs.title }}
+      config: ${{ steps.v.outputs.config }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: false
+          fetch-depth: 0   # the image's version string comes from git
+      - name: third_party submodules
+        run: tools/checkout-submodules.sh
+      - name: Repeater settings and version
+        id: v
+        env:
+          IN_HZ: ${{ inputs.freq_hz }}
+          IN_CC: ${{ inputs.color_code }}
+          IN_SLOT: ${{ inputs.slot }}
+          IN_FRAMING: ${{ inputs.framing }}
+          IN_HANG: ${{ inputs.hang }}
+          VAR_HZ: ${{ vars.REPEATER_FREQ_HZ }}
+          VAR_CC: ${{ vars.REPEATER_CC }}
+          VAR_SLOT: ${{ vars.REPEATER_SLOT }}
+          VAR_FRAMING: ${{ vars.REPEATER_FRAMING }}
+          VAR_HANG: ${{ vars.REPEATER_HANG }}
+        run: |
+          set -eu
+          pick() { if [ -n "$1" ]; then echo "$1"; elif [ -n "$2" ]; then echo "$2"; else echo "$3"; fi; }
+          num() { case $2 in ''|*[!0-9]*) echo "::error::$1 must be a number, got '$2'"; exit 1 ;; esac; }
+          HZ=$(pick "$IN_HZ" "$VAR_HZ" 0); CC=$(pick "$IN_CC" "$VAR_CC" 16); SLOT=$(pick "$IN_SLOT" "$VAR_SLOT" 0)
+          FRAMING=$(pick "$IN_FRAMING" "$VAR_FRAMING" 1); HANG=$(pick "$IN_HANG" "$VAR_HANG" 0)
+          for p in "freq_hz $HZ" "color_code $CC" "slot $SLOT" "framing $FRAMING" "hang $HANG"; do num $p; done
+          [ "$CC" -le 16 ] && [ "$SLOT" -le 2 ] && [ "$FRAMING" -le 3 ] && [ "$HANG" -le 3 ] ||
+            { echo "::error::color_code 0-16, slot 0-2, framing 0-3, hang 0-3"; exit 1; }
+          cfg="CONFIG_BOOT_REPEATER_HZ=$HZ CONFIG_BOOT_REPEATER_CC=$CC CONFIG_BOOT_REPEATER_SLOT=$SLOT"
+          cfg="$cfg CONFIG_BOOT_REPEATER_FRAMING=$FRAMING CONFIG_BOOT_REPEATER_HANG=$HANG"
+          short=${GITHUB_SHA::7}
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            tag=$GITHUB_REF_NAME
+          else
+            tag="r${GITHUB_RUN_NUMBER}-${short}"
+          fi
+          {
+            echo "make=$cfg"
+            echo "tag=$tag"
+            echo "title=DM-32UV repeater $tag"
+            echo "config=freq_hz=$HZ color_code=$CC slot=$SLOT framing=$FRAMING hang=$HANG"
+          } >> "$GITHUB_OUTPUT"
+          echo "$tag: $cfg"
+      - name: Build (csky-elf image)
+        env:
+          MAKE_CFG: ${{ steps.v.outputs.make }}
+        run: |
+          set -eu
+          # the public toolchain image platform.toml pins; run.sh pulls it and exits 3 when it can't
+          # shellcheck disable=SC2086
+          tools/docker/csky-toolchain/run.sh make BOARD=dm32 VARIANT=repeater $MAKE_CFG -j"$(nproc)"
+          ls -l build/dm32-repeater/
+      - name: Package (manifest, SHA256SUMS)
+        env:
+          TAG: ${{ steps.v.outputs.tag }}
+        run: |
+          set -eu
+          tools/docker/csky-toolchain/run.sh python3 tools/release.py --board dm32 --variant repeater \
+            --version "$TAG" --out dist
+          cp LICENSE dist/LICENSE.txt
+          ls -l dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dm32-repeater
+          path: dist/
+          if-no-files-found: error
+
+  release:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: dm32-repeater
+          path: dist
+      - name: GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.build.outputs.tag }}
+          TITLE: ${{ needs.build.outputs.title }}
+          CONFIG: ${{ needs.build.outputs.config }}
+        run: |
+          set -eu
+          cat > notes.md <<NOTES
+          DM-32UV firmware based on RadioFoundry that comes up as a DMR single frequency repeater at every boot.
+
+          - Commit: ${GITHUB_SHA}
+          - Baked-in settings: \`${CONFIG}\` (0 Hz / color code 16 = the VFO's own, set on the radio)
+          - Flash \`rfoundry-dm32-repeater-*.bin\` as any RadioFoundry DM-32UV image. The AMBE codec is not included.
+
+          Repeater behavior: docs/spec/sfr.md section 7 in this repository.
+          NOTES
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber --repo "$GITHUB_REPOSITORY"
+          else
+            gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+              --title "$TITLE" --notes-file notes.md
+          fi
