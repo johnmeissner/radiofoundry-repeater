@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 The RadioFoundry Authors
+// Copyright (c) 2026 johnmeissner (radiofoundry-repeater)
 // Feature switches (config/features.mk sets them for firmware builds; everything defaults on here, e.g. for host
 // tests). Always defined to 0 or 1: test with #if CONFIG_X, never #ifdef. See docs/build-config.md.
 #ifndef RFOUNDRY_CONFIG_H
@@ -112,6 +113,9 @@
 #endif
 #ifndef CONFIG_SFR_CWID
 #define CONFIG_SFR_CWID			CONFIG_SFR
+#endif
+#ifndef CONFIG_BOOT_REPEATER
+#define CONFIG_BOOT_REPEATER		0
 #endif
 #ifndef CONFIG_USB
 #define CONFIG_USB			1
@@ -462,6 +466,22 @@
 #ifndef CONFIG_DISPLAY_INSET_RIGHT
 #define CONFIG_DISPLAY_INSET_RIGHT	0
 #endif
+// The boot repeater's settings (config/features.mk, docs/spec/sfr.md 7)
+#ifndef CONFIG_BOOT_REPEATER_HZ
+#define CONFIG_BOOT_REPEATER_HZ		0
+#endif
+#ifndef CONFIG_BOOT_REPEATER_CC
+#define CONFIG_BOOT_REPEATER_CC		16
+#endif
+#ifndef CONFIG_BOOT_REPEATER_SLOT
+#define CONFIG_BOOT_REPEATER_SLOT	0
+#endif
+#ifndef CONFIG_BOOT_REPEATER_FRAMING
+#define CONFIG_BOOT_REPEATER_FRAMING	1
+#endif
+#ifndef CONFIG_BOOT_REPEATER_HANG
+#define CONFIG_BOOT_REPEATER_HANG	0
+#endif
 
 #if CONFIG_SUBTONE && !CONFIG_FM
 #error "CONFIG_SUBTONE needs CONFIG_FM"
@@ -487,6 +507,13 @@
 #endif
 #if (CONFIG_SFR_DUALPATH_RX || CONFIG_SFR_CWID) && !CONFIG_SFR
 #error "CONFIG_SFR_DUALPATH_RX and CONFIG_SFR_CWID need CONFIG_SFR"
+#endif
+#if CONFIG_BOOT_REPEATER && (!CONFIG_SFR || !CONFIG_VFO_DMR)
+#error "CONFIG_BOOT_REPEATER needs CONFIG_SFR and CONFIG_VFO_DMR"
+#endif
+#if CONFIG_BOOT_REPEATER_CC > 16 || CONFIG_BOOT_REPEATER_SLOT > 2 || CONFIG_BOOT_REPEATER_FRAMING > 3 || \
+    CONFIG_BOOT_REPEATER_HANG > 3
+#error "a CONFIG_BOOT_REPEATER_ value is out of range (config/features.mk)"
 #endif
 #if CONFIG_HOTSPOT_SPLIT && !CONFIG_HOTSPOT
 #error "CONFIG_HOTSPOT_SPLIT needs CONFIG_HOTSPOT"

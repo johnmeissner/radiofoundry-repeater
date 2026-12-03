@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 The RadioFoundry Authors
+# Copyright (c) 2026 johnmeissner (radiofoundry-repeater)
 ## Feature switches (y / n). Precedence: the make command line, then boards/<board>/config.mk, then the defaults here.
 ##
 ##   make BOARD=<radio> CONFIG_DMR=n         an FM-only build
@@ -120,6 +121,9 @@ CONFIG_SFR ?= $(CONFIG_DMR)
 CONFIG_SFR_DUALPATH_RX ?= $(CONFIG_SFR)
 # the standalone SFR repeater's periodic CW ID: its callsign in Morse, in FM on the channel (needs SFR)
 CONFIG_SFR_CWID ?= $(CONFIG_SFR)
+# the radio comes up as a standalone SFR repeater on its VFO at every boot, any talk group on its color code, either
+# slot (needs SFR and VFO_DMR; docs/spec/sfr.md 7). Off by default: the repeater variant turns it on
+CONFIG_BOOT_REPEATER ?= n
 # USB device (CDC serial)
 CONFIG_USB ?= y
 # the host link (core/hostlink): MMDVM hotspot, CPS and debug link over the board's host port (USB CDC, or the
@@ -353,7 +357,7 @@ CONFIG_GPS_SKY ?= $(CONFIG_GPS)
 CONFIG_SATELLITE_TLE ?= $(if $(filter y,$(CONFIG_DEBUGLINK)),y,n)
 
 
-FEATURES := USB_SERIAL_REQUEST FM SUBTONE DMR DMR_PRIVACY DMR_AES DMR_TALKER_ALIAS DMR_GPS DMR_SMS DMR_TMS DMR_ARS DMR_LRRP DMR_SIGNALING DMR_EMERGENCY DMR_ROAMING DMR_TRUNK DMR_TRUNK_TX DMR_TRUNK_SUPL DMR_TRUNK_GW VOICE_CAPTURE DMR_IP_GATEWAY ZONE_SHARE DMR_UDP_COMPRESS NET_TCP NET_KISS NET_HTTP NET_HTTP_GZIP NET_WEBCTL NET_RIGCTL NET_APRSIS NET_USRP MDNS TFTP TFTP_IDDB IDDB_COMPACT DMR_CONTROL_STATION SNMP SFR SFR_DUALPATH_RX SFR_CWID TASK_STACKS \
+FEATURES := USB_SERIAL_REQUEST FM SUBTONE DMR DMR_PRIVACY DMR_AES DMR_TALKER_ALIAS DMR_GPS DMR_SMS DMR_TMS DMR_ARS DMR_LRRP DMR_SIGNALING DMR_EMERGENCY DMR_ROAMING DMR_TRUNK DMR_TRUNK_TX DMR_TRUNK_SUPL DMR_TRUNK_GW VOICE_CAPTURE DMR_IP_GATEWAY ZONE_SHARE DMR_UDP_COMPRESS NET_TCP NET_KISS NET_HTTP NET_HTTP_GZIP NET_WEBCTL NET_RIGCTL NET_APRSIS NET_USRP MDNS TFTP TFTP_IDDB IDDB_COMPACT DMR_CONTROL_STATION SNMP SFR SFR_DUALPATH_RX SFR_CWID BOOT_REPEATER TASK_STACKS \
 	USB HOSTLINK USB_NETWORK NET_PPP HOTSPOT HOTSPOT_SPLIT DEBUGLINK DEBUGLINK_DMRIP CPS_OPENFW CPS_FAST VFO VFO_FM VFO_DMR DIAG BACKLIGHT_TEST FONT_XL FONT_AA FONT_BIG LANG_ES LANG_IT LANG_FR LANG_ZH CJK_GLYPHS LANG_DEFAULT_ES LANG_DEFAULT_IT LANG_DEFAULT_FR LANG_DEFAULT_ZH UI_COLOR UI_SETTINGS SCAN DUAL_WATCH BEEP SIG_TONES FM_TX_TONES DTMF \
 	RX_EXT VOX REF_TRIM BATTERY_SAVE VIBRATE GPS AUDIO_PROBE STUB_ENTRY NAND_STORAGE CRASH_LOG CRASH_SCREEN CRASH_REPORT WATCHDOG SUPPORT_INFO FAULT_TRACE AM_RX BCAST_FM APRS APRS_AFSK APRS_DMR APRS_RX APRS_IGATE GPS_SKY SATELLITE_TLE KEY_ASSIGN CHANNEL_LIST CHANNEL_EDIT ZONE_EDIT CONTACT_EDIT VOLUME_BAR P25 P25_TRUNK NXDN NXDN_SCRAMBLER AIR_RAW MBE2400
 
@@ -381,6 +385,7 @@ $(if $(and $(call feature_on,LANG_DEFAULT_FR),$(if $(call feature_on,LANG_FR),,x
 $(if $(and $(call feature_on,LANG_DEFAULT_ZH),$(if $(call feature_on,LANG_ZH),,x)),$(error CONFIG_LANG_DEFAULT_ZH=y needs CONFIG_LANG_ZH=y))
 $(if $(and $(call feature_on,DMR_AES),$(if $(call feature_on,DMR_PRIVACY),,x)),$(error CONFIG_DMR_AES=y needs CONFIG_DMR_PRIVACY=y))
 $(if $(and $(call feature_on,CJK_GLYPHS),$(if $(call feature_on,LANG_ZH),,x)),$(error CONFIG_CJK_GLYPHS=y needs CONFIG_LANG_ZH=y))
+$(if $(and $(call feature_on,BOOT_REPEATER),$(if $(and $(call feature_on,SFR),$(call feature_on,VFO_DMR)),,x)),$(error CONFIG_BOOT_REPEATER=y needs CONFIG_SFR=y and CONFIG_VFO_DMR=y))
 $(foreach f,SFR_DUALPATH_RX SFR_CWID,$(if $(and $(call feature_on,$(f)),$(if $(call feature_on,SFR),,x)),$(error CONFIG_$(f)=y needs CONFIG_SFR=y)))
 $(foreach f,DMR_TRUNK_TX,$(if $(and $(call feature_on,$(f)),$(if $(call feature_on,DMR_TRUNK),,x)),$(error CONFIG_$(f)=y needs CONFIG_DMR_TRUNK=y)))
 $(foreach f,DMR_TRUNK_SUPL DMR_TRUNK_GW,$(if $(and $(call feature_on,$(f)),$(if $(call feature_on,DMR_TRUNK_TX),,x)),$(error CONFIG_$(f)=y needs CONFIG_DMR_TRUNK_TX=y)))
@@ -593,6 +598,15 @@ CONFIG_DMR_AIR_QUEUE_BYTES ?= 2048
 # docs/spec/dmr-data.md 12.6). A workaround: receivers lost a packet that came in a new transmission right after
 # ours ended, cause not yet known; packets to the same destination go in one transmission instead, with no gap
 CONFIG_DMR_DATA_TX_GUARD_MS ?= 250
+# The boot repeater (CONFIG_BOOT_REPEATER, docs/spec/sfr.md 7), applied at every boot. HZ: the frequency in Hz, 0 keeps
+# the VFO's; CC: the color code 0-15, 16 keeps the VFO's; SLOT: the inbound slot, 0 any (each call's own), 1 TS1, 2 TS2;
+# FRAMING: the outbound sync, 0 auto (TS), 1 MS (plain direct mode radios hear it), 2 TS (TS1 / TS2 direct mode sync),
+# 3 BS; HANG: idle bursts after a call, 0 1 s, 1 2 s, 2 4 s, 3 none
+CONFIG_BOOT_REPEATER_HZ ?= 0
+CONFIG_BOOT_REPEATER_CC ?= 16
+CONFIG_BOOT_REPEATER_SLOT ?= 0
+CONFIG_BOOT_REPEATER_FRAMING ?= 1
+CONFIG_BOOT_REPEATER_HANG ?= 0
 VALUES := DISPLAY_INSET_TOP DISPLAY_INSET_BOTTOM DISPLAY_INSET_LEFT DISPLAY_INSET_RIGHT DMR_AIR_QUEUE_BYTES \
-	  DMR_DATA_TX_GUARD_MS
+	  DMR_DATA_TX_GUARD_MS BOOT_REPEATER_HZ BOOT_REPEATER_CC BOOT_REPEATER_SLOT BOOT_REPEATER_FRAMING BOOT_REPEATER_HANG
 FEATURE_DEFS += $(foreach v,$(VALUES),-DCONFIG_$(v)=$(strip $(CONFIG_$(v))))

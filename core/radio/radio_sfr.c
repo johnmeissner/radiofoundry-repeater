@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 The RadioFoundry Authors
+// Copyright (c) 2026 johnmeissner (radiofoundry-repeater)
 // Standalone SFR (see radio_sfr.h)
 #include "config.h"
 #if CONFIG_SFR	// the whole file
@@ -36,6 +37,8 @@ uint8_t radio_sfr_channel(const channel_t *ch, sfrConfig_t *cfg)
 	}
 	uint32_t tot15 = (ch->tot_s + 14u) / 15u;
 	sfrConfigBuild(&s, ch->color_code, (uint8_t)(tot15 > 255u ? 255u : tot15), cfg);
+	// The boot repeater's "any slot" (sfr.md 7): every repeater role takes each call on the slot it comes in on
+	cfg->anySlot = CONFIG_BOOT_REPEATER && CONFIG_BOOT_REPEATER_SLOT == 0 && sfrRoleIsRepeater(s.role);
 	return s.role;
 }
 

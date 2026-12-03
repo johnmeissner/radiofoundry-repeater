@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 The RadioFoundry Authors
+// Copyright (c) 2026 johnmeissner (radiofoundry-repeater)
 // The radio core's state machine (core/radio/radio_sm.c) against a fake board and a fake codeplug
 #include "input/input.h"
 #include "input/keyassign.h"
@@ -11988,8 +11989,88 @@ static void test_detour(void)
 }
 #endif
 
+#if CONFIG_BOOT_REPEATER
+// The boot repeater (CONFIG_BOOT_REPEATER, docs/spec/sfr.md 7; built here with 438.5 MHz and color code 3): whatever
+// the settings say, the radio comes up in the VFO as an SFR repeater on one frequency, and repeats a call on either
+// slot, any talk group, on the other slot
+static void rpt_burst(uint8_t kind, uint8_t index, const uint8_t *lc, int8_t ts, bool terminator)
+{
+	dmr_burst_t b;
+	memset(&b, 0, sizeof(b));
+	b.kind = kind;
+	b.voice_index = index;
+	b.sync = kind != DMR_BURST_VOICE || index == 0 ? DMR_SYNC_MS : DMR_SYNC_NONE;
+	b.cc = 3;
+	b.ts = ts;
+	b.crc_ok = true;
+	b.in_step = true;
+	if (kind == DMR_BURST_VOICE) {
+		b.len = 27;
+		for (int f = 0; f < 3; f++) {
+			memcpy(&b.payload[f * 9], dmr_ambe_silence, 9);
+		}
+	} else {
+		b.len = 12;
+		b.lc_valid = true;
+		memcpy(b.lc, lc, 9);
+		dmr_lc_encode_full(lc, terminator ? DMR_RS_MASK_TERMINATOR : DMR_RS_MASK_VOICE_HEADER, b.payload);
+	}
+	sim_rx(&b);
+}
+
+static unsigned rpt_call(uint32_t tg, int8_t ts)
+{
+	uint8_t lc[9];
+	unsigned air0 = sim.air_count;
+	mk_lc(lc, true, tg, 9991999);
+	for (int h = 0; h < 3; h++) {
+		rpt_burst(DMR_BURST_VOICE_LC_HEADER, 0, lc, ts, false);
+		run(60);
+	}
+	for (int i = 0; i < 6; i++) {
+		rpt_burst(DMR_BURST_VOICE, (uint8_t)i, NULL, ts, false);
+		run(60);
+	}
+	rpt_burst(DMR_BURST_TERMINATOR_LC, 0, lc, ts, true);
+	run(3000);	// the repeat, the hang, unkeyed
+	unsigned voice = 0;
+	for (unsigned i = air0; i < sim.air_count; i++) {
+		CHECK(sim.air[i].ts == 3 - ts && (sim.air[i].kind == DMR_BURST_EMPTY || sim.air[i].sync == DMR_SYNC_MS));
+		voice += sim.air[i].kind == DMR_BURST_VOICE;
+	}
+	return voice;
+}
+
+static void test_boot_repeater(void)
+{
+	setup_codeplug();
+	start();	// the saved settings say: on a channel
+	run(100);
+	CHECK(sm.view.vfo && sm.view.ch.mode == RADIO_MODE_DMR);
+	CHECK(sm.view.ch.rx_hz == 438500000 && sm.view.ch.tx_hz == 438500000 && sm.view.ch.color_code == 3);
+	CHECK(sm.sfr_rpt && sm.view.dmr.sfr_rpt && sm.view.dmr.sfr_role == SFR_ROLE_RPT_STANDARD);
+	CHECK(sim.started && sim.cc_filter == 3 && sim.locked_ts == 0 && sim.cfg.own_id == 0);
+	CHECK(rpt_call(201, 1) == 6);	// TS1 in, TS2 out
+	CHECK(rpt_call(3181, 2) == 6);	// another talk group on TS2: out on TS1
+	CHECK(!sim.tx_active);
+
+	// Back on a channel, saved, then a restart: the repeater again
+	req(RREQ_VFO, 0);
+	run(100);
+	CHECK(!sm.view.vfo);
+	boot();
+	run(100);
+	CHECK(sm.view.vfo && sm.sfr_rpt);
+}
+#endif
+
 int main(void)
 {
+#if CONFIG_BOOT_REPEATER
+	test_boot_repeater();	// the rest of the suite expects a radio that starts on its channel
+	printf("radioCoreTestBootRepeater: %d checks, %d failures\n", checks, failures);
+	return failures != 0;
+#endif
 	test_tx_limit_op();
 	test_startup();
 #if CONFIG_SATELLITE_TLE

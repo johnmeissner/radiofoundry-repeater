@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 The RadioFoundry Authors
+// Copyright (c) 2026 johnmeissner (radiofoundry-repeater)
 // The radio core's state machine: channel / zone / VFO selection, software squelch, PTT checks and the TX timer,
 // and the everyday features around them (docs/spec/radio-features.md): scan, busy channel lockout, roger beep and
 // 1750 Hz burst, VOX, beeps, the battery monitor and receiver battery saving.
@@ -1357,6 +1358,37 @@ static void vfo_sfr_set(channel_t *c, uint8_t a)
 	c->sfr_a = on ? a : 0;
 	c->sfr_b = 0;
 }
+
+#if CONFIG_BOOT_REPEATER
+// The boot repeater (sfr.md 7): at every start the VFO becomes a standalone SFR repeater on one frequency, DMR, with
+// the build's frequency and color code when it sets them (else the VFO's own, as saved), and radio_sm_init enters it.
+// The repeater role repeats every call on its color code, whatever the talk group (the runner passes every ID)
+static void boot_repeater(radio_sm_t *sm)
+{
+	channel_t *v = &sm->vfo_ch;
+	uint32_t hz = CONFIG_BOOT_REPEATER_HZ;
+	if (hz != 0 && board_in_band(hz, true)) {
+		v->rx_hz = hz;
+	} else if (!sm->vfo_seeded || !board_in_band(v->rx_hz, false)) {
+		v->rx_hz = vfo_default_hz();
+	}
+	v->tx_hz = v->rx_hz;	// one frequency: an SFR role on a split VFO is an ordinary channel
+	v->mode = RADIO_MODE_DMR;
+	if (CONFIG_BOOT_REPEATER_CC <= 15) {
+		v->color_code = CONFIG_BOOT_REPEATER_CC;
+	}
+	sfrChannelSettings_t rs = {
+		.role = SFR_ROLE_RPT_STANDARD,
+		.framing = CONFIG_BOOT_REPEATER_FRAMING,
+		.inboundSlot = CONFIG_BOOT_REPEATER_SLOT == 2 ? 1 : 0,	// any slot: TS1 until the first call picks
+		.hangIndex = CONFIG_BOOT_REPEATER_HANG,
+	};
+	uint8_t flag1 = 0, a = 0, b = 0;
+	sfrChannelEncode(&rs, &flag1, &a, &b);
+	vfo_sfr_set(v, a);
+	sm->vfo_seeded = true;
+}
+#endif
 
 // Copy to VFO: the channel as it is in effect now (view.ch holds the temporary bandwidth, tones, mode, color code and
 // timeslot; the temporary power is view.power; a talk target chosen for now counts, a one-shot or reply target does
@@ -8632,6 +8664,10 @@ void radio_sm_init(radio_sm_t *sm, uint32_t now_ms)
 #if CONFIG_DMR
 	sm->hs_power = sm->view.hs_power = default_power();
 	sm->hs_rf_level = RADIO_HS_RF_OWN;
+#endif
+#if CONFIG_BOOT_REPEATER
+	boot_repeater(sm);
+	st.vfo = true;		// always comes up in the VFO, as the repeater
 #endif
 	if (!sm->have_channels || (st.vfo && VFO_AVAILABLE)) {
 		if (VFO_AVAILABLE) {
