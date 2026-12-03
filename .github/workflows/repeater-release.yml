@@ -46,7 +46,7 @@ jobs:
   test:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           submodules: false
       - name: Host tests (SFR, the any-slot repeater, the boot repeater)
@@ -67,7 +67,7 @@ jobs:
       title: ${{ steps.v.outputs.title }}
       config: ${{ steps.v.outputs.config }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           submodules: false
           fetch-depth: 0   # the image's version string comes from git
@@ -128,7 +128,7 @@ jobs:
             --version "$TAG" --out dist
           cp LICENSE dist/LICENSE.txt
           ls -l dist
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: dm32-repeater
           path: dist/
@@ -140,7 +140,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: dm32-repeater
           path: dist
