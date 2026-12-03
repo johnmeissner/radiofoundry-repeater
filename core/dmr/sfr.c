@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 The RadioFoundry Authors
+// Copyright (c) 2026 johnmeissner (radiofoundry-repeater)
 /*
  * DMR single frequency repeater (SFR): the hardware independent parts
  *
@@ -97,6 +98,7 @@ void sfrConfigBuild(const sfrChannelSettings_t *s, uint8_t channelCC, uint8_t ch
 	cfg->role = s->role;
 	cfg->framing = sfrResolveFraming(s->role, s->framing);
 	cfg->inboundSlot = s->inboundSlot ? 1 : 0;
+	cfg->anySlot = false;	// not in the channel bytes: the caller sets it (radio_sfr_channel)
 	cfg->inboundCC = channelCC & 0x0F;
 	// Only the Motorola roles have an outbound color code of their own
 	cfg->outboundCC = (s->outboundCCSet && ((s->role == SFR_ROLE_RPT_MOTOROLA) || (s->role == SFR_ROLE_USER_ERDM))) ? (s->outboundCC & 0x0F) : cfg->inboundCC;

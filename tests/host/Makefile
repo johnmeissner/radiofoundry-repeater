@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 The RadioFoundry Authors
+# Copyright (c) 2026 johnmeissner (radiofoundry-repeater)
 # Copyright (c) 2026 Open25-DM32 Authors
 ## Host unit tests for the hardware independent parts of the firmware
 ##
@@ -340,6 +341,14 @@ radioCoreTest: $(RCORE) $(wildcard $(CORE)/radio/*.h) $(wildcard $(CORE)/dmr/cal
 	$(CC) $(CFLAGS) $(CORE_HAL) -I. -DDMR_RX_TRACE=0 -DCONFIG_DMR_IP_GATEWAY=0 -DCONFIG_SFR=1 -DCONFIG_APRS=0 \
 		-DCONFIG_SATELLITE_TLE=1 -o $@ $(RCORE) -lm
 
+# The boot repeater (CONFIG_BOOT_REPEATER, docs/spec/sfr.md 7): the radio comes up as an any-slot SFR repeater
+TESTS   += radioCoreTestBootRepeater
+radioCoreTestBootRepeater: $(RCORE) $(wildcard $(CORE)/radio/*.h) $(wildcard $(CORE)/dmr/call/*.h) $(CORE)/dmr/dmrDataService.h \
+               $(CORE)/ui/ui_svc.h
+	$(CC) $(CFLAGS) $(CORE_HAL) -I. -DDMR_RX_TRACE=0 -DCONFIG_DMR_IP_GATEWAY=0 -DCONFIG_SFR=1 -DCONFIG_APRS=0 \
+		-DCONFIG_SATELLITE_TLE=1 -DCONFIG_BOOT_REPEATER=1 -DCONFIG_BOOT_REPEATER_HZ=438500000 -DCONFIG_BOOT_REPEATER_CC=3 \
+		-o $@ $(RCORE) -lm
+
 # The same with the DMR VFO off (CONFIG_VFO_DMR=0): the VFO stays analog and nothing about it changes
 TESTS   += radioCoreTestNoVfoDmr
 radioCoreTestNoVfoDmr: $(RCORE) $(wildcard $(CORE)/radio/*.h) $(wildcard $(CORE)/dmr/call/*.h) $(CORE)/dmr/dmrDataService.h \
@@ -523,10 +532,11 @@ boardBandTest: boardBandTest.c $(ROOT)/hal/board.h
 	$(CC) $(CFLAGS) -I$(ROOT)/hal -Wshadow -o $@ boardBandTest.c
 
 run: run-core
-run-core: radioCoreTest radioCoreTestNoVfoDmr radioCoreTestNoAm radioCoreTestP25 radioCoreTestP25T radioCoreTestNxdn radioCoreTestP25Nxdn radioCoreTestAprs radioCoreTestAprsDmr radioFeaturesTest radioFeaturesTestNoDual roamTest radioListenBandsTest inputTest switchFollowTest aprsRadioTest quadratureTest serialmicTest miclevelTest resampleTest \
+run-core: radioCoreTest radioCoreTestBootRepeater radioCoreTestNoVfoDmr radioCoreTestNoAm radioCoreTestP25 radioCoreTestP25T radioCoreTestNxdn radioCoreTestP25Nxdn radioCoreTestAprs radioCoreTestAprsDmr radioFeaturesTest radioFeaturesTestNoDual roamTest radioListenBandsTest inputTest switchFollowTest aprsRadioTest quadratureTest serialmicTest miclevelTest resampleTest \
           rx2LinkTest keyassignTest volumePotTest powerSwitchTest powerKeyTest boardBandTest batteryTest
 	./aprsRadioTest
 	./radioCoreTest
+	./radioCoreTestBootRepeater
 	./radioCoreTestNoVfoDmr
 	./radioCoreTestNoAm
 	./radioCoreTestP25
@@ -1044,6 +1054,19 @@ TESTS   += hotspotSfrTest
 
 hotspotSfrTest: $(HSFR) $(wildcard $(CORE)/hotspot/*.h $(CORE)/dmr/sfr*.h sim/*.h)
 	$(CC) $(CFLAGS) -I$(ROOT)/hal -I. -Wshadow -DCONFIG_SFR=1 -o $@ $(HSFR)
+
+# The any-slot SFR repeater (sfrConfig_t.anySlot, the boot repeater, docs/spec/sfr.md 7) on the runner alone
+SFRANY  := sfrAnySlotTest.c $(CORE)/dmr/sfrRunner.c $(CORE)/dmr/sfr.c $(CORE)/dmr/call/dmr_lc.c sim/dmr_sim_modem.c \
+           $(CORE)/dmr/ambe/ambeFec.c $(FRAME)
+TESTS   += sfrAnySlotTest
+
+sfrAnySlotTest: $(SFRANY) $(wildcard $(CORE)/dmr/sfr*.h sim/*.h)
+	$(CC) $(CFLAGS) -I$(ROOT)/hal -I. -Wshadow -DCONFIG_SFR=1 -o $@ $(SFRANY)
+
+run: run-sfrany
+run-sfrany: sfrAnySlotTest
+	./sfrAnySlotTest
+.PHONY: run-sfrany
 
 run: run-hsfr
 run-hsfr: hotspotSfrTest

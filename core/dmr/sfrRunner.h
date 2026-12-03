@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 The RadioFoundry Authors
+// Copyright (c) 2026 johnmeissner (radiofoundry-repeater)
 // The single frequency repeater (SFR) on any DMR modem behind hal_dmr_modem_t: the repeater roles' runtime around
 // sfrEngine_t (core/dmr/sfr.h). It takes the modem's received bursts, filters them (inbound slot, own echo, late
 // entry, checksums while keyed), feeds the engine, and keys the modem for the outbound slot, asking the engine for one
@@ -57,6 +58,7 @@ typedef struct {
 	uint32_t tx_filled;	// of those, taken by a burst heard after they were queued (tx_fill)
 	uint32_t tx_beacons;		// idle beacons keyed (sfrRunnerSetBeacon)
 	uint32_t up_bursts, up_lost;
+	uint32_t slot_picks;		// any-slot repeater: calls that moved the inbound slot to the other one
 	uint8_t last_rx;		// sync (bits 7-6, sfrSync_t), data type or 0x0F voice (3-0)
 	uint8_t last_rx_cc;		// color code, 0x80 checksum good
 	uint8_t last_ignored;		// the last ignored burst: color code (7-4), data type or voice index (3-0)

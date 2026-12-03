@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 The RadioFoundry Authors
+// Copyright (c) 2026 johnmeissner (radiofoundry-repeater)
 // The SFR repeater roles on hal_dmr_modem_t (see sfrRunner.h)
 #include "config.h"
 #if CONFIG_SFR	// the whole file
@@ -445,10 +446,34 @@ static void rx_voice_fec(sfrRunner_t *r, const sfrBurst_t *s)
 	}
 }
 
+// Nothing in hand: not keyed (no hang), no call heard or held, nothing queued or waiting, no stream from the host.
+// Only then may an any-slot repeater (sfrConfig_t.anySlot) take the next call on either slot
+static bool slot_free_to_pick(const sfrRunner_t *r)
+{
+	return (r->state == SFR_RUN_IDLE) && !r->pending && !r->beaconing && (r->eng.count == 0) && !r->eng.rfCall &&
+	       !r->eng.rfHold && !r->eng.netStream;
+}
+
+// The slot a burst came in on, 0 / 1, or -1 unknown: a direct mode TS1 / TS2 sync names it, else the modem's label
+static int8_t burst_slot(const dmr_burst_t *b)
+{
+	if (b->sync == DMR_SYNC_TS1) {
+		return 0;
+	}
+	if (b->sync == DMR_SYNC_TS2) {
+		return 1;
+	}
+	return ((b->ts == 1) || (b->ts == 2)) ? (int8_t)(b->ts - 1) : -1;
+}
+
 static void rx_burst(sfrRunner_t *r, const dmr_burst_t *b, uint32_t now_ms)
 {
 	sfrBurst_t s;
 	bool keyed = (r->state == SFR_RUN_KEYED) || (r->state == SFR_RUN_ENDING);
+	// An any-slot repeater with nothing in hand takes this burst's slot as the inbound one, once the burst is
+	// known to be a caller's (below): the color code ours, not our echo, not a lone voice A
+	int8_t pick = (r->eng.cfg.anySlot && slot_free_to_pick(r) && ((b->cc & 0x0F) == r->eng.cfg.inboundCC)) ?
+		burst_slot(b) : -1;
 
 	r->stats.rx_bursts++;
 	r->stats.last_rx = (uint8_t)((to_sfr_sync(b->sync) << 6) |
@@ -456,7 +481,7 @@ static void rx_burst(sfrRunner_t *r, const dmr_burst_t *b, uint32_t now_ms)
 	r->stats.last_rx_cc = (uint8_t)((b->cc & 0x0F) | (b->crc_ok ? 0x80 : 0));
 
 	// A burst the modem places on the outbound slot is ours or another repeater's
-	if ((b->ts != 0) && (b->ts != (int8_t)(r->eng.cfg.inboundSlot + 1))) {
+	if ((pick < 0) && (b->ts != 0) && (b->ts != (int8_t)(r->eng.cfg.inboundSlot + 1))) {
 		r->stats.rx_ignored++;
 		r->stats.rx_ignored_slot++;
 		return;
@@ -481,6 +506,12 @@ static void rx_burst(sfrRunner_t *r, const dmr_burst_t *b, uint32_t now_ms)
 		}
 	}
 
+	if (pick >= 0) {
+		if ((uint8_t)pick != r->eng.cfg.inboundSlot) {
+			r->stats.slot_picks++;
+		}
+		r->eng.cfg.inboundSlot = (uint8_t)pick;	// the repeat goes out on the other slot (try_key, sfrOutboundSync)
+	}
 	sfrRxResult_t res = sfrEngineRfBurst(&r->eng, &s, b->cc & 0x0F, to_sfr_sync(b->sync), now_ms);
 
 	switch (res) {

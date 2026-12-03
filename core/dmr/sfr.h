@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 The RadioFoundry Authors
+// Copyright (c) 2026 johnmeissner (radiofoundry-repeater)
 /*
  * DMR single frequency repeater (SFR): the hardware independent parts
  */
@@ -75,6 +76,8 @@ typedef struct
 	uint8_t  role;				// sfrRole_t
 	uint8_t  framing;			// resolved: MS, TS or BS
 	uint8_t  inboundSlot;		// 0: TS1, 1: TS2; the outbound slot is the other one
+	bool     anySlot;			// repeater: the inbound slot is the one each call comes in on, picked while the
+								// repeater is idle (inboundSlot follows it); the repeat goes out on the other one
 	uint8_t  inboundCC;			// what the radios send with (the channel's color code)
 	uint8_t  outboundCC;		// what the repeat goes out with
 	uint16_t hangMs;			// idle bursts after the last traffic, so the radios stay aligned to the slots
